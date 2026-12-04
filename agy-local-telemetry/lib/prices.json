@@ -1,0 +1,388 @@
+{
+  "about": "Public Vertex AI / Gemini Enterprise Agent Platform list prices used to estimate USD at query time (never persisted in SQLite). Override or add enterprise rates via prices.override.json or AGY_LOCAL_TELEMETRY_PRICES.",
+  "currency": "USD",
+  "unit": "per 1M tokens",
+  "endpoint": "Global standard PayGo (non-global regional endpoints add +10%)",
+  "regional_multiplier": 1.1,
+  "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+  "checked_on": "2026-12-04",
+  "models": [
+    {
+      "id": "gemini-4-neon",
+      "names": ["gemini-4-neon", "gemini-4-neon-cyber-permissive"],
+      "prices": [
+        {
+          "input": 3.0,
+          "cache_write": null,
+          "cache_read": 0.15,
+          "output": 15.0
+        },
+        {
+          "from": "2027-01-12",
+          "input": 3.0,
+          "cache_write": 3.75,
+          "cache_read": 0.15,
+          "output": 15.0
+        }
+      ],
+      "note": "Flat across 1M context. Implicit caching only through 2027-01-11; cache control with 1.25x cache-write pricing ($3.75/1M) starts 2027-01-12."
+    },
+    {
+      "id": "gemini-4-neon-fast",
+      "names": ["gemini-4-neon-fast"],
+      "prices": [
+        {
+          "input": 6.0,
+          "cache_write": null,
+          "cache_read": 0.3,
+          "output": 30.0
+        },
+        {
+          "from": "2027-01-12",
+          "input": 6.0,
+          "cache_write": 7.5,
+          "cache_read": 0.3,
+          "output": 30.0
+        }
+      ]
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "names": ["gemini-4-hydrogen"],
+      "prices": [
+        {
+          "input": 1.5,
+          "cache_write": null,
+          "cache_read": 0.075,
+          "output": 7.5
+        },
+        {
+          "from": "2027-01-12",
+          "input": 1.5,
+          "cache_write": 1.875,
+          "cache_read": 0.075,
+          "output": 7.5
+        }
+      ],
+      "note": "Flat across 1M context. Cache-write pricing ($1.875/1M, 1.25x input) starts 2027-01-12."
+    },
+    {
+      "id": "gemini-4-carbon",
+      "names": ["gemini-4-carbon", "gemini-4-carbon-cyber-permissive"],
+      "prices": [
+        {
+          "input": 2.0,
+          "cache_write": null,
+          "cache_read": 0.1,
+          "output": 10.0
+        },
+        {
+          "from": "2026-12-01",
+          "input": 4.0,
+          "cache_write": null,
+          "cache_read": 0.2,
+          "output": 20.0
+        }
+      ],
+      "note": "Flat across 1M context. 50% launch promo through 2026-11-30; standard $4/$0.20/$20 from 2026-12-01."
+    },
+    {
+      "id": "gemini-4-argon",
+      "names": ["gemini-4-argon", "gemini-4-argon-cyber-permissive"],
+      "prices": [
+        {
+          "input": 2.0,
+          "cache_write": null,
+          "cache_read": 0.1,
+          "output": 10.0
+        },
+        {
+          "from": "2026-12-01",
+          "input": 4.0,
+          "cache_write": null,
+          "cache_read": 0.2,
+          "output": 20.0
+        }
+      ],
+      "note": "Flat across 1M context. 50% launch promo through 2026-11-30; standard $4/$0.20/$20 from 2026-12-01."
+    },
+    {
+      "id": "gemini-3.8-flash",
+      "names": ["gemini-3.8-flash", "gemini-3.8-flash-cyber", "gemini-subagent-flash38"],
+      "prices": [
+        {
+          "input": 0.75,
+          "cache_write": null,
+          "cache_read": 0.075,
+          "output": 3.75
+        },
+        {
+          "from": "2027-01-01",
+          "input": 1.5,
+          "cache_write": null,
+          "cache_read": 0.15,
+          "output": 7.5
+        }
+      ],
+      "note": "Introductory pricing ($0.75/$3.75) through 2026-12-31; standard $1.50/$7.50 from 2027-01-01."
+    },
+    {
+      "id": "gemini-3.7-flash",
+      "names": ["gemini-3.7-flash"],
+      "prices": [
+        {
+          "input": 0.75,
+          "cache_write": null,
+          "cache_read": 0.075,
+          "output": 3.75
+        },
+        {
+          "from": "2027-01-01",
+          "input": 1.5,
+          "cache_write": null,
+          "cache_read": 0.15,
+          "output": 7.5
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.6-flash",
+      "names": ["gemini-3.6-flash"],
+      "prices": [
+        {
+          "input": 0.75,
+          "cache_write": null,
+          "cache_read": 0.075,
+          "output": 3.75
+        },
+        {
+          "from": "2027-01-01",
+          "input": 1.5,
+          "cache_write": null,
+          "cache_read": 0.15,
+          "output": 7.5
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.5-flash",
+      "names": ["gemini-3.5-flash"],
+      "prices": [
+        {
+          "input": 1.5,
+          "cache_write": null,
+          "cache_read": 0.15,
+          "output": 9.0
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.5-flash-lite",
+      "names": ["gemini-3.5-flash-lite"],
+      "prices": [
+        {
+          "input": 0.3,
+          "cache_write": null,
+          "cache_read": 0.03,
+          "output": 2.5
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.1-flash-lite",
+      "names": ["gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview"],
+      "prices": [
+        {
+          "input": 0.25,
+          "cache_write": null,
+          "cache_read": 0.025,
+          "output": 1.5
+        }
+      ]
+    },
+    {
+      "id": "gemini-3.1-pro-preview",
+      "names": ["gemini-3.1-pro-preview", "gemini-3.1-pro", "gemini-3-pro", "gemini-3-pro-preview"],
+      "prices": [
+        {
+          "input": 2.0,
+          "cache_write": null,
+          "cache_read": 0.2,
+          "output": 12.0,
+          "long_context": {
+            "above_input_tokens": 200000,
+            "input": 4.0,
+            "cache_write": null,
+            "cache_read": 0.4,
+            "output": 18.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gemini-3-flash",
+      "names": ["gemini-3-flash", "gemini-3-flash-preview"],
+      "prices": [
+        {
+          "input": 0.5,
+          "cache_write": null,
+          "cache_read": 0.05,
+          "output": 3.0
+        }
+      ]
+    },
+    {
+      "id": "gemini-2.5-pro",
+      "names": ["gemini-2.5-pro"],
+      "prices": [
+        {
+          "input": 1.25,
+          "cache_write": null,
+          "cache_read": 0.125,
+          "output": 10.0,
+          "long_context": {
+            "above_input_tokens": 200000,
+            "input": 2.5,
+            "cache_write": null,
+            "cache_read": 0.25,
+            "output": 15.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "gemini-2.5-flash",
+      "names": ["gemini-2.5-flash"],
+      "prices": [
+        {
+          "input": 0.3,
+          "cache_write": null,
+          "cache_read": 0.03,
+          "output": 2.5
+        }
+      ]
+    },
+    {
+      "id": "gemini-2.5-flash-lite",
+      "names": ["gemini-2.5-flash-lite"],
+      "prices": [
+        {
+          "input": 0.1,
+          "cache_write": null,
+          "cache_read": 0.01,
+          "output": 0.4
+        }
+      ]
+    },
+    {
+      "id": "claude-opus-5-5",
+      "names": ["claude-opus-5-5", "claude-opus-5.5"],
+      "prices": [
+        {
+          "input": 4.0,
+          "cache_write": 5.0,
+          "cache_read": 0.2,
+          "output": 20.0
+        }
+      ]
+    },
+    {
+      "id": "claude-opus-5",
+      "names": ["claude-opus-5"],
+      "prices": [
+        {
+          "input": 5.0,
+          "cache_write": 6.25,
+          "cache_read": 0.5,
+          "output": 25.0
+        }
+      ]
+    },
+    {
+      "id": "claude-opus-4-8",
+      "names": ["claude-opus-4-8", "claude-opus-4.8", "claude-opus-4-6", "claude-opus-4.6", "claude-opus-4-5", "claude-opus-4.5"],
+      "prices": [
+        {
+          "input": 5.0,
+          "cache_write": 6.25,
+          "cache_read": 0.5,
+          "output": 25.0
+        }
+      ]
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "names": ["claude-sonnet-5-5", "claude-sonnet-5.5"],
+      "prices": [
+        {
+          "input": 2.0,
+          "cache_write": 2.5,
+          "cache_read": 0.1,
+          "output": 10.0
+        }
+      ]
+    },
+    {
+      "id": "claude-sonnet-5",
+      "names": ["claude-sonnet-5"],
+      "prices": [
+        {
+          "input": 2.0,
+          "cache_write": 2.5,
+          "cache_read": 0.2,
+          "output": 10.0
+        }
+      ]
+    },
+    {
+      "id": "claude-sonnet-4-5",
+      "names": ["claude-sonnet-4-5", "claude-sonnet-4.5", "claude-sonnet-4-5-20250929", "claude-sonnet-4-6", "claude-sonnet-4.6"],
+      "prices": [
+        {
+          "input": 3.0,
+          "cache_write": 3.75,
+          "cache_read": 0.3,
+          "output": 15.0,
+          "long_context": {
+            "above_input_tokens": 200000,
+            "input": 6.0,
+            "cache_write": 7.5,
+            "cache_read": 0.6,
+            "output": 22.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "names": ["claude-haiku-5-5", "claude-haiku-5.5"],
+      "prices": [
+        {
+          "input": 0.1,
+          "cache_write": 0.125,
+          "cache_read": 0.01,
+          "output": 0.5,
+          "long_context": {
+            "above_input_tokens": 100000,
+            "input": 0.5,
+            "cache_write": 0.625,
+            "cache_read": 0.05,
+            "output": 2.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "claude-haiku-4-5",
+      "names": ["claude-haiku-4-5", "claude-haiku-4.5", "claude-haiku-4-5-20251001"],
+      "prices": [
+        {
+          "input": 1.0,
+          "cache_write": 1.25,
+          "cache_read": 0.1,
+          "output": 5.0
+        }
+      ]
+    }
+  ]
+}

@@ -27,8 +27,15 @@ function groupBy(rows, keyFn) {
 function usage(rows) {
   const ok = rows.filter((r) => !r.failed);
   const input = sum(ok, "input");
+  const cacheWrite = sum(ok, "cacheWrite");
   const cacheRead = sum(ok, "cacheRead");
+  const prompt = input + cacheWrite + cacheRead;
+  const output = sum(ok, "output");
+  const thinking = sum(ok, "thinking");
+  const responseOutput = sum(ok, "responseOutput");
   const total = sum(ok, "total");
+  const subOk = ok.filter((r) => r.subagent);
+  const directOk = ok.filter((r) => !r.subagent);
   let first = null;
   let last = null;
   for (const r of rows) {
@@ -39,15 +46,33 @@ function usage(rows) {
     calls: ok.length,
     failed: rows.length - ok.length,
     compactions: ok.filter((r) => r.kind === "compaction").length,
+    retries: sum(rows, "retries"),
     sessions: new Set(rows.map((r) => r.session)).size,
     input,
+    cacheWrite,
     cacheRead,
-    output: sum(ok, "output"),
-    thinking: sum(ok, "thinking"),
+    prompt,
+    output,
+    thinking,
+    responseOutput,
     total,
-    cacheHit: input + cacheRead ? cacheRead / (input + cacheRead) : null,
+    cacheHit: prompt > 0 ? cacheRead / prompt : null,
     perCall: ok.length ? total / ok.length : null,
-    maxContext: ok.reduce((m, r) => Math.max(m, r.input + r.cacheRead), 0),
+    maxContext: ok.reduce((m, r) => Math.max(m, r.prompt), 0),
+    inputUsd: sum(ok, "inputUsd"),
+    cacheWriteUsd: sum(ok, "cacheWriteUsd"),
+    cacheReadUsd: sum(ok, "cacheReadUsd"),
+    outputUsd: sum(ok, "outputUsd"),
+    thinkingUsd: sum(ok, "thinkingUsd"),
+    costUsd: sum(ok, "costUsd"),
+    cacheSavingsUsd: sum(ok, "cacheSavingsUsd"),
+    unpricedCalls: ok.filter((r) => !r.priced).length,
+    longContextCalls: ok.filter((r) => r.longContext).length,
+    subagentCalls: subOk.length,
+    subagentTotal: sum(subOk, "total"),
+    subagentCostUsd: sum(subOk, "costUsd"),
+    directTotal: sum(directOk, "total"),
+    directCostUsd: sum(directOk, "costUsd"),
     first,
     last,
   };
@@ -69,14 +94,24 @@ function matchesFilters(opts) {
     (!opts.project || (opts.project === "-" ? !r.project : r.project === opts.project));
 }
 
+function parsePricingOpts(opts = {}) {
+  return {
+    regional: opts.regional === true || opts.regional === "1" || opts.regional === "true",
+    tz: opts.tz === "utc" ? "utc" : "local",
+    pricesPath: opts.pricesPath,
+  };
+}
+
 function period(store, opts = {}) {
   const days = Math.min(Number(opts.days) || 30, ALL_DAYS);
   const now = Date.now();
   const start = now - days * DAY;
-  const all = loadCalls(store, { since: days >= ALL_DAYS ? 0 : start - days * DAY });
+  const pricingOpts = parsePricingOpts(opts);
+  const all = loadCalls(store, { since: days >= ALL_DAYS ? 0 : start - days * DAY, ...pricingOpts });
   const keep = matchesFilters(opts);
   return {
     days,
+    ...pricingOpts,
     rows: all.filter((r) => r.ts >= start && keep(r)),
     prev: days >= ALL_DAYS ? null : all.filter((r) => r.ts < start && keep(r)),
   };
@@ -100,7 +135,19 @@ function daily(rows) {
       const bySurface = {};
       for (const [s, x] of groupBy(rs, (r) => r.surface)) bySurface[s] = usage(x).total;
       const u = usage(rs);
-      return { date, surfaces: bySurface, total: u.total, calls: u.calls, sessions: u.sessions };
+      return {
+        date,
+        surfaces: bySurface,
+        total: u.total,
+        input: u.input,
+        cacheWrite: u.cacheWrite,
+        cacheRead: u.cacheRead,
+        output: u.output,
+        costUsd: u.costUsd,
+        cacheSavingsUsd: u.cacheSavingsUsd,
+        calls: u.calls,
+        sessions: u.sessions,
+      };
     })
     .sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -129,9 +176,11 @@ function sessionRows(rows) {
 }
 
 export function overview(store, opts = {}) {
-  const { days, rows, prev } = period(store, opts);
+  const { days, regional, tz, rows, prev } = period(store, opts);
   return {
     days,
+    regional,
+    tz,
     totals: { repositories: new Set(rows.map((r) => r.repoGroup)).size, ...usage(rows) },
     previous: prev ? usage(prev) : null,
     surfaces: [...groupBy(rows, (r) => r.surface)].map(([surface, rs]) => ({ surface, ...usage(rs) })).sort((a, b) => b.total - a.total),
@@ -194,6 +243,7 @@ export function detail(store, opts = {}) {
 const SORTS = {
   recent: (a, b) => b.last - a.last,
   total: (a, b) => b.total - a.total,
+  cost: (a, b) => b.costUsd - a.costUsd || b.total - a.total,
   failed: (a, b) => b.failed - a.failed || b.last - a.last,
   compactions: (a, b) => b.compactions - a.compactions || b.total - a.total,
   coldcache: (a, b) => (a.cacheHit ?? 1) - (b.cacheHit ?? 1) || b.total - a.total,
@@ -213,9 +263,11 @@ export function conversations(store, opts = {}) {
 }
 
 // One session. `id` may be the session or any conversation in it (e.g. the Hub's active one).
-export function conversation(store, { id } = {}) {
+export function conversation(store, opts = {}) {
+  const { id } = opts;
   if (!id) return { found: false };
-  const all = loadCalls(store, { since: 0 });
+  const pricingOpts = parsePricingOpts(opts);
+  const all = loadCalls(store, { since: 0, ...pricingOpts });
   const owner = all.find((r) => r.conversation === id || r.session === id);
   if (!owner) return { found: false, id };
   const rows = all.filter((r) => r.session === owner.session);
@@ -241,14 +293,25 @@ export function conversation(store, { id } = {}) {
       kind: r.kind,
       failed: r.failed,
       error: r.error,
-      context: r.input + r.cacheRead,
+      context: r.prompt,
+      input: r.input,
+      cacheWrite: r.cacheWrite,
       cacheRead: r.cacheRead,
       output: r.output,
       thinking: r.thinking,
+      responseOutput: r.responseOutput,
       total: r.total,
+      costUsd: r.costUsd,
+      cacheWriteUsd: r.cacheWriteUsd,
+      cacheSavingsUsd: r.cacheSavingsUsd,
+      priced: r.priced,
+      longContext: r.longContext,
+      retries: r.retries,
+      ttftMs: r.ttftMs,
+      streamMs: r.streamMs,
     }));
   const subagents = [...groupBy(rows.filter((r) => r.subagent), (r) => r.conversation)].map(([cid, rs]) => ({ id: cid, ...usage(rs) }));
-  return { found: true, requested: id, session: summary, turns, calls, subagents, models: byModel(rows) };
+  return { found: true, requested: id, regional: pricingOpts.regional, tz: pricingOpts.tz, session: summary, turns, calls, subagents, models: byModel(rows) };
 }
 
 export const routes = { overview, groups, detail, conversations, conversation, options };

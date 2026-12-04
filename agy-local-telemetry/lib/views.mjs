@@ -1,16 +1,38 @@
-// Calls from the local record, joined with their conversation's facts, and the text report.
-// Everything is worked out when asked, never stored.
+// Calls from the local record, joined with their conversation's facts, priced at query time.
+// Cost is always worked out when asked, never stored in SQLite.
 //
-// Tokens: agy writes input (excluding cached), cache read, output (including thinking) and
-// thinking. Total = input + cache read + output.
+// Token invariants:
+//   prompt = input + cacheWrite + cacheRead  (mutually exclusive across all codecs)
+//   output = thinking + responseOutput       (output always includes thinking)
+//   total  = prompt + output
 
+import { loadPriceTable, priceCall } from "./pricing.mjs";
 import { NO_PROJECT, NO_WORKSPACE } from "./store.mjs";
 
 const DAY = 86_400_000;
-const iso = (ms) => new Date(ms).toISOString();
-const sum = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
+const sum = (rows, k) => rows.reduce((s, r) => s + (r[k] ?? 0), 0);
 
-export function loadCalls(store, { days, since } = {}) {
+export function dateBucket(tsMs, tz = "local") {
+  const d = new Date(tsMs);
+  if (tz === "utc") return d.toISOString().slice(0, 10);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseAttempts(json) {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) && parsed.length > 1 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadCalls(store, { days, since, tz = "local", regional = false, priceTable, pricesPath } = {}) {
+  const table = priceTable ?? loadPriceTable({ overridePath: pricesPath, storePath: store.storePath });
   const convs = new Map(store.prepare("SELECT * FROM conversations").all().map((c) => [c.conversation_id, c]));
   // A subagent (or any conversation without a folder) takes its top-level conversation's workspace.
   const effective = (c) => {
@@ -27,6 +49,22 @@ export function loadCalls(store, { days, since } = {}) {
       const e = effective(c) ?? c;
       const top = convs.get(r.session_id ?? r.conversation_id) ?? c;
       const projectId = top.project_id ?? c.project_id;
+      const input = r.input ?? 0;
+      const cacheWrite = r.cache_write ?? 0;
+      const cacheRead = r.cache_read ?? 0;
+      const prompt = input + cacheWrite + cacheRead;
+      const output = r.output ?? 0;
+      const thinking = r.thinking ?? 0;
+      const responseOutput = r.response_output != null ? r.response_output : Math.max(0, output - thinking);
+      const total = prompt + output;
+      const attempts = parseAttempts(r.attempts_json);
+      const failed = !!r.failed;
+      const rawModel = r.model ?? "unspecified";
+      const cost = priceCall(
+        { model: rawModel, ts: r.ts, failed, input, cacheWrite, cacheRead, output, thinking, attempts },
+        { table, regional },
+      );
+      const model = cost.priceModelId ?? rawModel;
       return {
         key: r.call_key,
         kind: r.kind,
@@ -34,10 +72,11 @@ export function loadCalls(store, { days, since } = {}) {
         title: top.title ?? null,
         ts: r.ts,
         estimated: !!r.ts_estimated,
-        date: iso(r.ts).slice(0, 10),
+        date: dateBucket(r.ts, tz),
         surface: c.surface ?? "unknown",
         client: c.client_name ?? "unknown",
-        model: r.model ?? "unspecified",
+        model,
+        rawModel,
         conversation: r.conversation_id,
         session: r.session_id ?? r.conversation_id,
         subagent: !!c.parent_conversation_id,
@@ -48,13 +87,29 @@ export function loadCalls(store, { days, since } = {}) {
         repoGroup: (e.repo_key ?? NO_WORKSPACE) === NO_WORKSPACE ? (e.repo_name ?? NO_WORKSPACE) : e.repo_key,
         branch: e.git_branch ?? null,
         project: projectId && !NO_PROJECT.has(projectId) ? projectId : null,
-        failed: !!r.failed,
+        failed,
         error: r.error,
-        input: r.input,
-        cacheRead: r.cache_read,
-        output: r.output,
-        thinking: r.thinking,
-        total: r.input + r.cache_read + r.output,
+        input,
+        cacheWrite,
+        cacheRead,
+        prompt,
+        output,
+        thinking,
+        responseOutput,
+        total,
+        retries: r.retries ?? 0,
+        ttftMs: r.ttft_ms ?? null,
+        streamMs: r.stream_ms ?? null,
+        priced: cost.priced,
+        priceModelId: cost.priceModelId,
+        longContext: cost.longContext,
+        inputUsd: cost.inputUsd,
+        cacheWriteUsd: cost.cacheWriteUsd,
+        cacheReadUsd: cost.cacheReadUsd,
+        outputUsd: cost.outputUsd,
+        thinkingUsd: cost.thinkingUsd,
+        costUsd: cost.costUsd,
+        cacheSavingsUsd: cost.cacheSavingsUsd,
       };
     });
 }
@@ -86,46 +141,68 @@ const HEAD = {
   conversation: ["Session", "Surface", "Repository"], project: ["Hub project", "Surface", "Repository"],
 };
 
-export function report(store, { days = 30, by = "repo" } = {}) {
+function summarizeRows(rows) {
+  const ok = rows.filter((r) => !r.failed);
+  const input = sum(ok, "input");
+  const cacheWrite = sum(ok, "cacheWrite");
+  const cacheRead = sum(ok, "cacheRead");
+  const prompt = input + cacheWrite + cacheRead;
+  const output = sum(ok, "output");
+  const thinking = sum(ok, "thinking");
+  const responseOutput = sum(ok, "responseOutput");
+  const total = prompt + output;
+  return {
+    sessions: distinct(rows, "session").size,
+    calls: ok.length,
+    failed: rows.length - ok.length,
+    compactions: ok.filter((r) => r.kind === "compaction").length,
+    retries: sum(rows, "retries"),
+    input,
+    cacheWrite,
+    cacheRead,
+    prompt,
+    output,
+    thinking,
+    responseOutput,
+    total,
+    cacheHit: prompt > 0 ? cacheRead / prompt : null,
+    inputUsd: sum(ok, "inputUsd"),
+    cacheWriteUsd: sum(ok, "cacheWriteUsd"),
+    cacheReadUsd: sum(ok, "cacheReadUsd"),
+    outputUsd: sum(ok, "outputUsd"),
+    thinkingUsd: sum(ok, "thinkingUsd"),
+    costUsd: sum(ok, "costUsd"),
+    cacheSavingsUsd: sum(ok, "cacheSavingsUsd"),
+    unpricedCalls: ok.filter((r) => !r.priced).length,
+  };
+}
+
+export function report(store, { days = 30, by = "repo", tz = "local", regional = false, pricesPath } = {}) {
   if (!BY[by]) throw new Error(`--by must be one of: ${Object.keys(BY).join(", ")}`);
-  const rows = loadCalls(store, { days });
-  const answered = rows.filter((r) => !r.failed);
+  const priceTable = loadPriceTable({ overridePath: pricesPath, storePath: store.storePath });
+  const rows = loadCalls(store, { days, tz, regional, priceTable });
   const groups = group(
     rows,
     (r) => BY[by](r).join("\u0000"),
     (r) => ({ keys: BY[by](r), rows: [] }),
     (a, r) => a.rows.push(r),
-  ).map((g) => {
-    const ok = g.rows.filter((r) => !r.failed);
-    return {
-      keys: g.keys,
-      sessions: distinct(g.rows, "session").size,
-      calls: ok.length,
-      failed: g.rows.length - ok.length,
-      compactions: ok.filter((r) => r.kind === "compaction").length,
-      input: sum(ok, "input"),
-      cacheRead: sum(ok, "cacheRead"),
-      output: sum(ok, "output"),
-      thinking: sum(ok, "thinking"),
-      total: sum(ok, "total"),
-    };
-  });
+  ).map((g) => ({
+    keys: g.keys,
+    ...summarizeRows(g.rows),
+  }));
   groups.sort((a, b) => (by === "day" ? b.keys[0].localeCompare(a.keys[0]) : b.total - a.total));
   return {
     days,
     by,
+    tz,
+    regional: Boolean(regional),
+    pricingCheckedOn: priceTable.checkedOn,
+    pricingOverride: priceTable.overridePath,
     head: HEAD[by],
     totals: {
-      sessions: distinct(rows, "session").size,
-      calls: answered.length,
-      failed: rows.length - answered.length,
+      ...summarizeRows(rows),
       estimatedTimes: rows.filter((r) => r.estimated).length,
       surfaces: sortedList(rows, "surface"),
-      input: sum(answered, "input"),
-      cacheRead: sum(answered, "cacheRead"),
-      output: sum(answered, "output"),
-      thinking: sum(answered, "thinking"),
-      total: sum(answered, "total"),
     },
     groups,
   };
