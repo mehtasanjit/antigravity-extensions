@@ -6,7 +6,7 @@
 //   output = thinking + responseOutput       (output always includes thinking)
 //   total  = prompt + output
 
-import { loadPriceTable, priceCall } from "./pricing.mjs";
+import { applyCustomOverrides, loadPriceTable, priceCall } from "./pricing.mjs";
 import { NO_PROJECT, NO_WORKSPACE } from "./store.mjs";
 
 const DAY = 86_400_000;
@@ -31,8 +31,9 @@ function parseAttempts(json) {
   }
 }
 
-export function loadCalls(store, { days, since, tz = "local", regional = false, priceTable, pricesPath } = {}) {
-  const table = priceTable ?? loadPriceTable({ overridePath: pricesPath, storePath: store.storePath });
+export function loadCalls(store, { days, since, tz = "local", regional = false, discount = 0, overrides = null, priceTable, pricesPath } = {}) {
+  const baseTable = priceTable ?? loadPriceTable({ overridePath: pricesPath, storePath: store.storePath });
+  const table = overrides ? applyCustomOverrides(baseTable, overrides) : baseTable;
   const convs = new Map(store.prepare("SELECT * FROM conversations").all().map((c) => [c.conversation_id, c]));
   // A subagent (or any conversation without a folder) takes its top-level conversation's workspace.
   const effective = (c) => {
@@ -62,7 +63,7 @@ export function loadCalls(store, { days, since, tz = "local", regional = false, 
       const rawModel = r.model ?? "unspecified";
       const cost = priceCall(
         { model: rawModel, ts: r.ts, failed, input, cacheWrite, cacheRead, output, thinking, attempts },
-        { table, regional },
+        { table, regional, discountPct: discount },
       );
       const model = cost.priceModelId ?? rawModel;
       return {

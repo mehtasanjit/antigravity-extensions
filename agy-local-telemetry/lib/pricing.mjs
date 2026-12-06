@@ -86,6 +86,95 @@ export function loadPriceTable({ overridePath, storePath } = {}) {
   return { ...indexTable(merged), overridePath: resolvedOverride };
 }
 
+export function parseBrowserOverrides(raw) {
+  if (!raw) return null;
+  if (typeof raw === "object" && !Array.isArray(raw)) return sanitizeOverrides(raw);
+  const str = String(raw);
+  if (str.length > 16_384) throw new Error("Pricing overrides payload too large");
+  const parsed = JSON.parse(str);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Pricing overrides must be a JSON object");
+  }
+  return sanitizeOverrides(parsed);
+}
+
+function sanitizeOverrides(obj) {
+  const out = {};
+  for (const [rawId, rates] of Object.entries(obj)) {
+    const id = String(rawId ?? "").trim();
+    if (!id || id.length > 120 || !rates || typeof rates !== "object") continue;
+    const numOrNull = (v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = Number(v);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    };
+    const input = numOrNull(rates.input);
+    const cacheRead = numOrNull(rates.cache_read ?? rates.cacheRead);
+    const output = numOrNull(rates.output);
+    const cacheWrite = numOrNull(rates.cache_write ?? rates.cacheWrite);
+    if (input === null && cacheRead === null && output === null && cacheWrite === null) continue;
+    out[id] = {
+      input: input ?? 0,
+      cache_write: cacheWrite,
+      cache_read: cacheRead ?? 0,
+      output: output ?? 0,
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+export function applyCustomOverrides(table, overrides) {
+  const clean = parseBrowserOverrides(overrides);
+  if (!clean) return table;
+  const mergedById = new Map(table.models.map((m) => [m.id, m]));
+  for (const [id, r] of Object.entries(clean)) {
+    const existing = mergedById.get(id) ?? resolveModelEntry(id, table);
+    const entryId = existing?.id ?? id;
+    const names = existing ? [...new Set([...(existing.names ?? []), id])] : [id];
+    mergedById.set(entryId, {
+      id: entryId,
+      names,
+      prices: [{ input: r.input, cache_write: r.cache_write, cache_read: r.cache_read, output: r.output }],
+      note: existing?.note ?? "Custom browser rate override",
+      overridden: true,
+    });
+  }
+  return {
+    ...indexTable({
+      checked_on: table.checkedOn,
+      regional_multiplier: table.regionalMultiplier,
+      models: [...mergedById.values()],
+    }),
+    overridePath: table.overridePath ?? null,
+    hasBrowserOverrides: true,
+  };
+}
+
+export function listPriceCatalog(table, { unpricedModels = [], nowMs = Date.now() } = {}) {
+  const models = table.models.map((m) => {
+    const active = selectDatedPrice(m.prices, nowMs);
+    const upcoming = m.prices.find((p) => p.from && p.from > new Date(nowMs).toISOString().slice(0, 10)) ?? null;
+    return {
+      id: m.id,
+      names: m.names ?? [m.id],
+      input: active.input ?? 0,
+      cacheWrite: typeof active.cache_write === "number" ? active.cache_write : null,
+      cacheRead: active.cache_read ?? 0,
+      output: active.output ?? 0,
+      longContextAbove: active.long_context?.above_input_tokens ?? null,
+      upcomingFrom: upcoming?.from ?? null,
+      upcomingCacheWrite: typeof upcoming?.cache_write === "number" ? upcoming.cache_write : null,
+      note: m.note ?? null,
+    };
+  });
+  return {
+    checkedOn: table.checkedOn,
+    regionalMultiplier: table.regionalMultiplier,
+    models,
+    unpricedModels: [...new Set(unpricedModels)].sort(),
+  };
+}
+
 export function resolveModelEntry(modelName, table) {
   if (!modelName || !table) return null;
   const raw = String(modelName).trim().toLowerCase();
@@ -132,7 +221,7 @@ function priceAttempt(attempt, baseRate, mult) {
   return { inputUsd, cacheWriteUsd, cacheReadUsd, outputUsd, thinkingUsd, totalUsd, cacheSavingsUsd, isLongContext };
 }
 
-export function priceCall(call, { table, regional = false } = {}) {
+export function priceCall(call, { table, regional = false, discountPct = 0 } = {}) {
   const zero = {
     priced: false,
     priceModelId: null,
@@ -150,7 +239,8 @@ export function priceCall(call, { table, regional = false } = {}) {
   if (!entry) return zero;
 
   const baseRate = selectDatedPrice(entry.prices, call.ts);
-  const mult = regional ? (table.regionalMultiplier ?? 1.1) : 1.0;
+  const disc = Math.min(100, Math.max(0, Number(discountPct) || 0));
+  const mult = (regional ? (table.regionalMultiplier ?? 1.1) : 1.0) * (1 - disc / 100);
   const attempts = Array.isArray(call.attempts) && call.attempts.length > 1 ? call.attempts : [call];
 
   let inputUsd = 0;

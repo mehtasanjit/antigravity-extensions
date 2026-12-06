@@ -114,6 +114,25 @@ export function writeDemo(path, { days = 45, seed = 7 } = {}) {
         t += 60_000 + rand() * 600_000;
         context += 2_000;
       }
+      // Realistic subagent run on ~20% of multi-turn sessions
+      if (turns >= 3 && rand() < 0.25) {
+        const subId = `${id}-sub1`;
+        const subModel = mdl.model === "claude-opus-5-5" ? "claude-sonnet-5-5" : "gemini-3.8-flash";
+        putConv.run(subId, surf.surface, surf.client, surf.folder, id, id, "research", project,
+          "[]", null, null, null, "(no workspace)", "(no workspace)", now, "Subagent research");
+        let st = t - 90_000;
+        for (let sc = 0; sc < 4; sc++) {
+          st += 6_000 + rand() * 12_000;
+          const scFresh = sc === 0 ? 18_000 : 1_800;
+          const scCached = sc === 0 ? 0 : 18_000 + sc * 2_400;
+          const scCw = subModel === "claude-sonnet-5-5" ? Math.round(scFresh * 0.5) : 0;
+          const scIn = Math.max(0, scFresh - scCw);
+          const scOut = Math.round(320 + rand() * 480);
+          const scThink = subModel === "claude-sonnet-5-5" ? 0 : Math.round(scOut * 0.35);
+          putCall.run(`r:${subId}-${sc}`, subId, id, "call", sc, `${subId}-${sc}`, "t2", subModel, st,
+            scIn, scCw, scCached, scOut, scThink, Math.max(0, scOut - scThink), 0, 420, 1_400, 0, null, now, now);
+        }
+      }
     }
   }
   store.exec("COMMIT");

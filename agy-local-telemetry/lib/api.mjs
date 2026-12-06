@@ -7,6 +7,7 @@
 //   conversations sessions (a top-level conversation with its subagents), filtered
 //   conversation  one session: turn by turn, call by call, subagents, models
 
+import { listPriceCatalog, loadPriceTable, parseBrowserOverrides, resolveModelEntry } from "./pricing.mjs";
 import { loadCalls } from "./views.mjs";
 
 const DAY = 86_400_000;
@@ -95,9 +96,21 @@ function matchesFilters(opts) {
 }
 
 function parsePricingOpts(opts = {}) {
+  const rawDisc = Number(opts.discount);
+  const discount = Number.isFinite(rawDisc) ? Math.min(100, Math.max(0, rawDisc)) : 0;
+  let overrides = null;
+  if (opts.overrides) {
+    try {
+      overrides = parseBrowserOverrides(opts.overrides);
+    } catch {
+      overrides = null;
+    }
+  }
   return {
     regional: opts.regional === true || opts.regional === "1" || opts.regional === "true",
     tz: opts.tz === "utc" ? "utc" : "local",
+    discount,
+    overrides,
     pricesPath: opts.pricesPath,
   };
 }
@@ -133,11 +146,17 @@ function daily(rows) {
   return [...groupBy(rows, (r) => r.date)]
     .map(([date, rs]) => {
       const bySurface = {};
-      for (const [s, x] of groupBy(rs, (r) => r.surface)) bySurface[s] = usage(x).total;
+      const bySurfaceUsd = {};
+      for (const [s, x] of groupBy(rs, (r) => r.surface)) {
+        const su = usage(x);
+        bySurface[s] = su.total;
+        bySurfaceUsd[s] = su.costUsd;
+      }
       const u = usage(rs);
       return {
         date,
         surfaces: bySurface,
+        surfaceCostUsd: bySurfaceUsd,
         total: u.total,
         input: u.input,
         cacheWrite: u.cacheWrite,
@@ -176,11 +195,15 @@ function sessionRows(rows) {
 }
 
 export function overview(store, opts = {}) {
-  const { days, regional, tz, rows, prev } = period(store, opts);
+  const { days, regional, tz, discount, overrides, rows, prev } = period(store, opts);
+  const table = loadPriceTable({ overridePath: opts.pricesPath, storePath: store.storePath });
   return {
     days,
     regional,
     tz,
+    discount,
+    hasOverrides: Boolean(overrides),
+    pricingCheckedOn: table.checkedOn,
     totals: { repositories: new Set(rows.map((r) => r.repoGroup)).size, ...usage(rows) },
     previous: prev ? usage(prev) : null,
     surfaces: [...groupBy(rows, (r) => r.surface)].map(([surface, rs]) => ({ surface, ...usage(rs) })).sort((a, b) => b.total - a.total),
@@ -191,6 +214,14 @@ export function overview(store, opts = {}) {
   };
 }
 
+// Read-only catalog of built-in list prices plus any unmapped models seen in the local record.
+export function prices(store, opts = {}) {
+  const table = loadPriceTable({ overridePath: opts.pricesPath, storePath: store.storePath });
+  const seen = store.prepare("SELECT DISTINCT model FROM calls WHERE failed = 0 AND model IS NOT NULL").all().map((r) => r.model);
+  const unpricedModels = seen.filter((m) => m && m !== "unspecified" && !resolveModelEntry(m, table));
+  return listPriceCatalog(table, { unpricedModels });
+}
+
 export function groups(store, opts = {}) {
   const by = opts.by === "project" ? "project" : "repo";
   const { rows, prev } = period(store, opts);
@@ -199,16 +230,20 @@ export function groups(store, opts = {}) {
   return {
     by,
     rows: [...groupBy(rows, keyOf)]
-      .map(([key, rs]) => ({
-        key,
-        name: by === "project" ? (key ? `Hub project ${key.slice(0, 8)}` : "(no Hub project)") : rs[0].repo,
-        repository: by === "project" ? top(rs, "repo") : null,
-        branches: distinctList(rs, "branch"),
-        surfaces: distinctList(rs, "surface"),
-        models: distinctList(rs, "model"),
-        previousTotal: prev ? usage(prevBy.get(key) ?? []).total : null,
-        ...usage(rs),
-      }))
+      .map(([key, rs]) => {
+        const prevUsage = prev ? usage(prevBy.get(key) ?? []) : null;
+        return {
+          key,
+          name: by === "project" ? (key ? `Hub project ${key.slice(0, 8)}` : "(no Hub project)") : rs[0].repo,
+          repository: by === "project" ? top(rs, "repo") : null,
+          branches: distinctList(rs, "branch"),
+          surfaces: distinctList(rs, "surface"),
+          models: distinctList(rs, "model"),
+          previousTotal: prevUsage ? prevUsage.total : null,
+          previousCostUsd: prevUsage ? prevUsage.costUsd : null,
+          ...usage(rs),
+        };
+      })
       .sort((a, b) => b.total - a.total),
   };
 }
@@ -314,5 +349,5 @@ export function conversation(store, opts = {}) {
   return { found: true, requested: id, regional: pricingOpts.regional, tz: pricingOpts.tz, session: summary, turns, calls, subagents, models: byModel(rows) };
 }
 
-export const routes = { overview, groups, detail, conversations, conversation, options };
+export const routes = { overview, groups, detail, conversations, conversation, options, prices };
 export { DAY };

@@ -6,8 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { readConversation } from "../lib/agy.mjs";
-import { conversation, overview } from "../lib/api.mjs";
-import { loadPriceTable, normalizeModelId, priceCall } from "../lib/pricing.mjs";
+import { conversation, overview, prices } from "../lib/api.mjs";
+import { applyCustomOverrides, loadPriceTable, normalizeModelId, parseBrowserOverrides, priceCall } from "../lib/pricing.mjs";
 import { openStore, scan } from "../lib/store.mjs";
 import { dateBucket, report } from "../lib/views.mjs";
 
@@ -342,8 +342,42 @@ test("end-to-end protobuf scan: cache_write, multi-attempt compactions, model_us
     assert.equal(convView.calls[0].cacheWrite, 50_000);
     assert.equal(convView.calls[0].context, 200_000);
     assert.equal(dateBucket(t0, "utc"), "2026-12-04");
+
+    // Browser-level overrides & global discount (read-only GET query params)
+    const ovDiscount = overview(store, { days: 30, tz: "utc", discount: "20" });
+    approx(ovDiscount.totals.costUsd, ov.totals.costUsd * 0.8);
+    assert.ok(ovDiscount.daily[0].surfaceCostUsd.cli > 0);
+
+    const ovCustom = overview(store, {
+      days: 30,
+      tz: "utc",
+      overrides: JSON.stringify({ "claude-opus-5-5": { input: 2.0, cache_write: 0, cache_read: 0.1, output: 10.0 } }),
+    });
+    assert.equal(ovCustom.hasOverrides, true);
+    approx(ovCustom.totals.cacheWriteUsd, 0);
+    approx(ovCustom.totals.costUsd, (19_000 * 2.0 + 232_000 * 0.1 + 4_800 * 10.0) / 1e6);
+
+    const catalog = prices(store);
+    assert.ok(catalog.models.some((m) => m.id === "gemini-4-neon"));
+    assert.deepEqual(catalog.unpricedModels, []);
     store.close();
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("browser override parser validates inputs and merges unmapped models in memory", () => {
+  const base = loadPriceTable();
+  assert.throws(() => parseBrowserOverrides("["), /JSON/);
+  assert.throws(() => parseBrowserOverrides("[]"), /JSON object/);
+
+  const custom = applyCustomOverrides(base, {
+    "gemini-auto": { input: 1.5, cache_write: null, cache_read: 0.075, output: 7.5 },
+  });
+  const p = priceCall(
+    { model: "gemini-auto", ts: Date.now(), input: 100_000, cacheWrite: 0, cacheRead: 200_000, output: 10_000, thinking: 0 },
+    { table: custom, discountPct: 10 },
+  );
+  assert.equal(p.priced, true);
+  approx(p.costUsd, ((100_000 * 1.5 + 200_000 * 0.075 + 10_000 * 7.5) / 1e6) * 0.9);
 });
