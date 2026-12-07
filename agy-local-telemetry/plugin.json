@@ -1,5 +1,10 @@
 {
   "name": "agy-local-telemetry",
-  "description": "Antigravity usage on this device: tokens and model calls of AGY 2.0, agy CLI and IDE conversations, by repository, Hub project, model and conversation. Reads only Antigravity's local files; nothing leaves the machine.",
-  "logo": "assets/logo.svg"
+  "description": "On-device Antigravity usage and estimated list USD across AGY 2.0 Hub, agy CLI, and IDE extensions. Reads only Antigravity's local files; nothing leaves the machine.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Show my Antigravity token usage and estimated spend over the last 30 days",
+    "Which models and repositories used the most Antigravity tokens this week?",
+    "Check my prompt cache hit rate and estimated cache savings on this device"
+  ]
 }

@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { conversation, conversations, detail, groups, options, overview } from "./api.mjs";
+import { conversation, conversations, detail, groups, options, overview, prices } from "./api.mjs";
 import { scan } from "./store.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -21,6 +21,7 @@ export function apiRoutes(store, { geminiDir, demo = false } = {}) {
     "/api/options": (p) => options(store, p),
     "/api/conversations": (p) => conversations(store, p),
     "/api/conversation": (p) => conversation(store, p),
+    "/api/prices": (p) => prices(store, p),
     "/api/scan": () => {
       if (demo) return { demo: true, read: 0, newCalls: 0, folders: [] };
       const results = scan(store, { geminiDir });

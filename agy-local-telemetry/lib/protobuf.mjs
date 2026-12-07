@@ -76,6 +76,29 @@ export function all(bytes, path) {
 const utf8 = (b) => Buffer.from(b).toString("utf8");
 
 export const num = (bytes, path) => all(bytes, path).find((x) => x.w === 0)?.v ?? null;
+
+// Repeated integer fields: supports both unpacked varints (wire 0) and proto3 packed varints (wire 2).
+export function nums(bytes, path) {
+  const out = [];
+  for (const x of all(bytes, path)) {
+    if (x.w === 0) {
+      out.push(x.v);
+    } else if (x.w === 2) {
+      let i = 0;
+      try {
+        while (i < x.v.length) {
+          const [v, next] = varint(x.v, i);
+          out.push(v);
+          i = next;
+        }
+      } catch {
+        // Ignore malformed packed tails
+      }
+    }
+  }
+  return out;
+}
+
 export const text = (bytes, path) => {
   const x = all(bytes, path).find((y) => y.w === 2);
   return x ? utf8(x.v) : null;
@@ -90,4 +113,14 @@ export function timestampMs(bytes, path) {
   const seconds = num(m, "1");
   if (seconds === null) return null;
   return seconds * 1000 + Math.floor((num(m, "2") ?? 0) / 1e6);
+}
+
+// A non-negative google.protobuf.Duration-shaped message (1 seconds, 2 nanos), as milliseconds.
+export function durationMs(bytes, path) {
+  const m = messages(bytes, path)[0];
+  if (!m) return null;
+  const seconds = num(m, "1") ?? 0;
+  const nanos = num(m, "2") ?? 0;
+  if (seconds < 0 || seconds > 1e12 || nanos < 0 || nanos >= 1e9) return null;
+  return Math.round(seconds * 1000 + nanos / 1e6);
 }

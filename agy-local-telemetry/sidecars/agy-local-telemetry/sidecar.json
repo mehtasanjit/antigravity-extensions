@@ -3,7 +3,7 @@
   "args": ["main.mjs"],
   "restart_policy": "always",
   "display_name": "Antigravity usage (on this device)",
-  "description": "Token usage of AGY 2.0, agy CLI and IDE conversations on this device, by repository, Hub project, model and conversation.",
+  "description": "Tokens, cache efficiency, and estimated list USD for AGY 2.0, agy CLI, and IDE conversations on this device.",
   "has_web_ui": true,
   "ui_config": {
     "display_name": "Usage",
@@ -12,6 +12,11 @@
         "path": "/",
         "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
         "title": "Usage"
+      },
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
+        "title": "Antigravity Usage"
       }
     ]
   }

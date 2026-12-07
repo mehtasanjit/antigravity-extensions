@@ -45,9 +45,13 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE TABLE IF NOT EXISTS calls (
   call_key TEXT PRIMARY KEY, conversation_id TEXT, session_id TEXT, kind TEXT,
   row_idx INTEGER, response_id TEXT, turn_id TEXT, model TEXT, ts INTEGER, ts_estimated INTEGER,
-  input INTEGER, cache_read INTEGER, output INTEGER, thinking INTEGER,
-  failed INTEGER, error TEXT, first_seen_at INTEGER, last_seen_at INTEGER);
+  input INTEGER, cache_write INTEGER DEFAULT 0, cache_read INTEGER, output INTEGER, thinking INTEGER,
+  response_output INTEGER DEFAULT 0, retries INTEGER DEFAULT 0, ttft_ms INTEGER, stream_ms INTEGER,
+  attempts_json TEXT, failed INTEGER, error TEXT, first_seen_at INTEGER, last_seen_at INTEGER);
 CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
+CREATE INDEX IF NOT EXISTS calls_conv ON calls(conversation_id);
+CREATE INDEX IF NOT EXISTS calls_session ON calls(session_id);
+CREATE INDEX IF NOT EXISTS calls_model ON calls(model);
 CREATE TABLE IF NOT EXISTS sources (path TEXT PRIMARY KEY, fingerprint TEXT, scanned_at INTEGER);
 `;
 
@@ -73,8 +77,20 @@ function openAt(path) {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   // Columns added after the first version.
-  const have = new Set(db.prepare("PRAGMA table_info(conversations)").all().map((c) => c.name));
-  if (!have.has("title")) db.exec("ALTER TABLE conversations ADD COLUMN title TEXT");
+  const haveConv = new Set(db.prepare("PRAGMA table_info(conversations)").all().map((c) => c.name));
+  if (!haveConv.has("title")) db.exec("ALTER TABLE conversations ADD COLUMN title TEXT");
+  const haveCalls = new Set(db.prepare("PRAGMA table_info(calls)").all().map((c) => c.name));
+  const callMigrations = [
+    ["cache_write", "INTEGER DEFAULT 0"],
+    ["response_output", "INTEGER DEFAULT 0"],
+    ["retries", "INTEGER DEFAULT 0"],
+    ["ttft_ms", "INTEGER"],
+    ["stream_ms", "INTEGER"],
+    ["attempts_json", "TEXT"],
+  ];
+  for (const [col, def] of callMigrations) {
+    if (!haveCalls.has(col)) db.exec(`ALTER TABLE calls ADD COLUMN ${col} ${def}`);
+  }
   // A newer reader reads every conversation again once (calls merge by key; nothing is lost).
   db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
   // A file that exists but can't be written opens read-only: a real write finds that out now, not mid-scan.
@@ -84,6 +100,7 @@ function openAt(path) {
     db.exec("DELETE FROM sources");
     db.prepare("INSERT INTO meta (key, value) VALUES ('reader_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(READER_VERSION));
   }
+  db.storePath = path;
   return db;
 }
 
@@ -136,12 +153,16 @@ export function scan(store, { geminiDir } = {}) {
   const hasCall = store.prepare("SELECT 1 FROM calls WHERE call_key = ?");
   const putCall = store.prepare(`
     INSERT INTO calls (call_key, conversation_id, session_id, kind, row_idx, response_id, turn_id, model, ts, ts_estimated,
-      input, cache_read, output, thinking, failed, error, first_seen_at, last_seen_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      input, cache_write, cache_read, output, thinking, response_output, retries, ttft_ms, stream_ms, attempts_json,
+      failed, error, first_seen_at, last_seen_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(call_key) DO UPDATE SET model = COALESCE(excluded.model, calls.model), turn_id = COALESCE(excluded.turn_id, calls.turn_id),
       ts = CASE WHEN excluded.ts_estimated = 0 OR calls.ts IS NULL THEN excluded.ts ELSE calls.ts END,
       ts_estimated = CASE WHEN excluded.ts_estimated = 0 OR calls.ts IS NULL THEN excluded.ts_estimated ELSE calls.ts_estimated END,
-      input = excluded.input, cache_read = excluded.cache_read, output = excluded.output, thinking = excluded.thinking,
+      input = excluded.input, cache_write = excluded.cache_write, cache_read = excluded.cache_read,
+      output = excluded.output, thinking = excluded.thinking, response_output = excluded.response_output,
+      retries = excluded.retries, ttft_ms = COALESCE(excluded.ttft_ms, calls.ttft_ms),
+      stream_ms = COALESCE(excluded.stream_ms, calls.stream_ms), attempts_json = excluded.attempts_json,
       failed = excluded.failed, error = excluded.error, last_seen_at = excluded.last_seen_at`);
   const setSummary = store.prepare("UPDATE conversations SET project_id = COALESCE(?, project_id), title = COALESCE(?, title) WHERE conversation_id = ?");
 
@@ -192,7 +213,11 @@ export function scan(store, { geminiDir } = {}) {
             putCall.run(
               key, id, sessionId, c.kind, c.idx, c.responseId, c.turn ?? null, c.model ?? null,
               c.ts ?? fallbackTs, c.ts == null ? 1 : 0,
-              c.input, c.cacheRead, c.output, c.thinking, c.failed ? 1 : 0, c.error, now, now,
+              c.input, c.cacheWrite ?? 0, c.cacheRead, c.output, c.thinking,
+              c.responseOutput ?? Math.max(0, c.output - c.thinking),
+              c.retries ?? 0, c.ttftMs ?? null, c.streamMs ?? null,
+              c.attempts ? JSON.stringify(c.attempts) : null,
+              c.failed ? 1 : 0, c.error, now, now,
             );
             isNew ? r.newCalls++ : r.updatedCalls++;
           }

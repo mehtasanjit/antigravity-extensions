@@ -25,6 +25,9 @@ Commands:
 Options:
   --days N                Report period in days (default 30)
   --by KEY                repo (default) | surface | model | day | conversation | project
+  --regional              Apply +10% non-global regional endpoint surcharge to USD estimates
+  --tz local|utc          Day bucketing timezone (default local)
+  --prices FILE           Custom rate-card override JSON (or set AGY_LOCAL_TELEMETRY_PRICES)
   --json                  Machine-readable output
   --gemini-dir DIR        Where Antigravity keeps its data (default ~/.gemini)
   --store FILE            The local record (default ${defaultStorePath()})
@@ -35,7 +38,19 @@ Install as an Antigravity plugin (adds the AGY 2.0 Hub side pane and a skill): s
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const opts = { command, days: 30, by: "repo", json: false, scan: true, port: 8086, store: defaultStorePath(), geminiDir: join(homedir(), ".gemini") };
+  const opts = {
+    command,
+    days: 30,
+    by: "repo",
+    regional: false,
+    tz: "local",
+    pricesPath: null,
+    json: false,
+    scan: true,
+    port: 8086,
+    store: defaultStorePath(),
+    geminiDir: join(homedir(), ".gemini"),
+  };
   for (let i = 0; i < rest.length; i++) {
     let a = rest[i];
     let v;
@@ -43,6 +58,9 @@ function parseArgs(argv) {
     const val = () => v ?? rest[++i];
     if (a === "--days") opts.days = Number(val());
     else if (a === "--by") opts.by = val();
+    else if (a === "--regional") opts.regional = true;
+    else if (a === "--tz") opts.tz = val();
+    else if (a === "--prices") opts.pricesPath = resolve(val());
     else if (a === "--json") opts.json = true;
     else if (a === "--no-scan") opts.scan = false;
     else if (a === "--port") opts.port = Number(val());
@@ -51,15 +69,18 @@ function parseArgs(argv) {
     else throw new Error(`Unknown option: ${a}`);
   }
   if (!Number.isFinite(opts.days) || opts.days <= 0) throw new Error("--days must be a positive number");
+  if (!["local", "utc"].includes(opts.tz)) throw new Error("--tz must be 'local' or 'utc'");
   return opts;
 }
 
 const fmt = (n) => Number(n).toLocaleString("en-US");
+const usd = (n) => `$${Number(n).toFixed(2)}`;
+const pct = (n) => (n === null || n === undefined ? "-" : `${(n * 100).toFixed(1)}%`);
 const compact = (n) => Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
 function table(head, rows) {
   const width = head.map((h, i) => Math.max(h.length, ...rows.map((r) => String(r[i]).length)));
-  const numeric = head.map((_, i) => rows.length > 0 && rows.every((r) => /^[\d,.\-—]+$/.test(String(r[i]))));
+  const numeric = head.map((_, i) => rows.length > 0 && rows.every((r) => /^[$]?[\d,.\-%]+$/.test(String(r[i]))));
   const line = (cells) => cells.map((c, i) => (numeric[i] ? String(c).padStart(width[i]) : String(c).padEnd(width[i]))).join("  ");
   return [line(head), width.map((w) => "-".repeat(w)).join("  "), ...rows.map(line)].join("\n");
 }
@@ -79,13 +100,29 @@ function runScan(store, opts, quiet = false) {
 
 function printReport(rep, storePath) {
   const t = rep.totals;
+  const tierLabel = rep.regional ? "Regional (+10%)" : "Global";
   console.log(`\nOn-device Antigravity telemetry, last ${rep.days} days  (record: ${storePath})`);
-  console.log(`Surfaces: ${t.surfaces || "—"} · Sessions: ${fmt(t.sessions)} · Calls: ${fmt(t.calls)} answered, ${fmt(t.failed)} failed`);
-  console.log(`Tokens: ${compact(t.total)} total = input ${compact(t.input)} + cache read ${compact(t.cacheRead)} + output ${compact(t.output)} (thinking ${compact(t.thinking)})`);
+  console.log(`Surfaces: ${t.surfaces || "-"} | Sessions: ${fmt(t.sessions)} | Calls: ${fmt(t.calls)} answered, ${fmt(t.failed)} failed | Cache hit: ${pct(t.cacheHit)}`);
+  console.log(`Tokens: ${compact(t.total)} total = input ${compact(t.input)} + cache write ${compact(t.cacheWrite)} + cache read ${compact(t.cacheRead)} + output ${compact(t.output)} (thinking ${compact(t.thinking)})`);
+  console.log(`Est. list USD (${tierLabel}): ${usd(t.costUsd)} (input ${usd(t.inputUsd)} + cache write ${usd(t.cacheWriteUsd)} + cache read ${usd(t.cacheReadUsd)} + output ${usd(t.outputUsd)}) | Cache savings: ${usd(t.cacheSavingsUsd)}`);
+  if (t.unpricedCalls) console.log(`Note: ${fmt(t.unpricedCalls)} calls had unmapped models and are excluded from Est. USD.`);
   if (t.estimatedTimes) console.log(`Note: ${fmt(t.estimatedTimes)} calls have no turn time and are dated by their conversation's last change.`);
   console.log("");
-  const head = [...rep.head, "Sessions", "Calls", "Failed", "Compactions", "Input", "Cache read", "Output", "Thinking", "Total"];
-  const rows = rep.groups.map((g) => [...g.keys, fmt(g.sessions), fmt(g.calls), fmt(g.failed), fmt(g.compactions), fmt(g.input), fmt(g.cacheRead), fmt(g.output), fmt(g.thinking), fmt(g.total)]);
+  const head = [...rep.head, "Sessions", "Calls", "Failed", "Compactions", "Input", "Cache write", "Cache read", "Output", "Thinking", "Total", "Est. USD"];
+  const rows = rep.groups.map((g) => [
+    ...g.keys,
+    fmt(g.sessions),
+    fmt(g.calls),
+    fmt(g.failed),
+    fmt(g.compactions),
+    fmt(g.input),
+    fmt(g.cacheWrite),
+    fmt(g.cacheRead),
+    fmt(g.output),
+    fmt(g.thinking),
+    fmt(g.total),
+    usd(g.costUsd),
+  ]);
   console.log(rows.length ? table(head, rows) : "Nothing recorded in this period.");
 }
 
@@ -127,7 +164,7 @@ async function main() {
   }
   if (opts.command === "report") {
     if (opts.scan) runScan(store, opts, opts.json);
-    const rep = report(store, { days: opts.days, by: opts.by });
+    const rep = report(store, { days: opts.days, by: opts.by, tz: opts.tz, regional: opts.regional, pricesPath: opts.pricesPath });
     return opts.json ? console.log(JSON.stringify(rep, null, 2)) : printReport(rep, opts.store);
   }
   if (opts.command === "serve") {
