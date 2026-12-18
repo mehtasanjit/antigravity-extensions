@@ -10,10 +10,10 @@
 //     1.4.2 input (uncached) · 1.4.4 cache write · 1.4.5 cache read
 //     1.4.3 output (includes thinking) · 1.4.9 thinking · 1.4.10 response output (excl. thinking)
 //     1.4.11 response ID · 1.9.4 start time · 1.11 TTFT · 1.12 streaming duration
-//     1.14 retries · 1.17 retry_infos (2 usage, 3 error, 5 retry_reason)
+//     1.14 retries · 1.17 retry records (2 usage, 3 error, 5 reason code)
 //     1.19 response model · 1.21 model display name · 2 step indices · 4 turn ID · 5 error text
-//   steps.metadata: 1 start · 8 end (timestamps) · 9 model_usage · 12 turn ID · 28 retry_infos
-//   CHECKPOINT step (type 23, context compaction): per-attempt usage at 28.2, fallback summed at 9
+//   steps.metadata: 1 start · 8 end (timestamps) · 9 usage · 12 turn ID · 28 retry records
+//   Compaction step (type 23): per-attempt usage at 28.2, fallback summed at 9
 //   trajectory_metadata_blob 'main': 7 workspace folders (file:// URLs, sorted) ·
 //     1 per folder {1 folder, 2 git root, 3 {1 owner/repo, 2 remote URL}, 4 branch} · 5 parent ·
 //     6 top-level · 4.1 subagent type
@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { durationMs, messages, num, nums, text, texts, timestampMs } from "./protobuf.mjs";
 
-const CHECKPOINT_STEP = 23;
+const COMPACTION_STEP = 23;
 const MODEL_STEP = 15;
 // Bump when reading changes, so the record re-reads every conversation once.
 export const READER_VERSION = 3;
@@ -79,7 +79,7 @@ const parseJsonList = (s) => {
   }
 };
 
-// Decodes a ModelUsageStats submessage. Across all Antigravity model codecs:
+// Decodes a token-usage submessage. Across all Antigravity model codecs:
 //   input (2), cache_write (4), and cache_read (5) are mutually exclusive -> prompt = 2 + 4 + 5
 //   output (3) always includes thinking (9); response_output (10) excludes thinking
 export function extractUsage(u) {
@@ -198,7 +198,7 @@ export function readConversation(file, tmp) {
         if (!modelSteps.has(turn)) modelSteps.set(turn, []);
         modelSteps.get(turn).push(startTs ?? t);
       }
-      if (s.step_type === CHECKPOINT_STEP) {
+      if (s.step_type === COMPACTION_STEP) {
         const riMsgs = messages(md, "28");
         const attempts = extractRetryAttempts(riMsgs);
         let usage = null;
@@ -277,7 +277,7 @@ export function readConversation(file, tmp) {
     let next = null;
     for (let i = calls.length - 1; i >= 0; i--) calls[i].model ? (next = calls[i].model) : (calls[i].model = next);
     const turnModel = new Map(calls.filter((c) => c.turn && c.model).map((c) => [c.turn, c.model]));
-    // Fallback per-call start times when neither chat_start_metadata nor step_indices gave one.
+    // Fallback per-call start times when neither call metadata nor linked step indices gave one.
     for (const [turn, starts] of modelSteps) {
       const answered = calls.filter((c) => c.turn === turn && !c.failed);
       if (answered.length === starts.length) answered.forEach((c, i) => { if (c.ts === undefined && starts[i] !== null) c.ts = starts[i]; });

@@ -209,7 +209,7 @@ test("price override file supports explicit 0 cache_write rate and custom models
   }
 });
 
-test("end-to-end protobuf scan: cache_write, multi-attempt compactions, model_usage fallback, packed step_indices, and v2 store migration", () => {
+test("end-to-end protobuf scan: cache_write, multi-attempt compactions, fallback usage, packed step indices, and v2 store migration", () => {
   const root = mkdtempSync(join(tmpdir(), "agy-e2e-"));
   try {
     const convDir = join(root, "antigravity-cli", "conversations");
@@ -253,7 +253,7 @@ test("end-to-end protobuf scan: cache_write, multi-attempt compactions, model_us
     convDb.prepare("INSERT INTO steps (idx, step_type, metadata) VALUES (0, 15, ?)").run(
       Buffer.concat([fTimestamp(1, t0), fStr(12, "turn-1")]),
     );
-    // Step 1: CHECKPOINT with TWO retry_infos attempts (including cacheWrite)
+    // Step 1: compaction step with two retry attempts (including cacheWrite)
     const cpMultiMeta = Buffer.concat([
       fTimestamp(1, t1),
       fStr(12, "turn-1"),
@@ -261,7 +261,7 @@ test("end-to-end protobuf scan: cache_write, multi-attempt compactions, model_us
       fMsg(28, [fBytes(2, fUsage({ input: 3_000, cacheWrite: 1_000, cacheRead: 42_000, output: 1_500, thinking: 300 }))]),
     ]);
     convDb.prepare("INSERT INTO steps (idx, step_type, metadata) VALUES (1, 23, ?)").run(cpMultiMeta);
-    // Step 2: CHECKPOINT with empty retry_infos, usage only in model_usage (field 9)
+    // Step 2: compaction step with no retry records, usage only in field 9
     const cpFallbackMeta = Buffer.concat([
       fTimestamp(1, t2),
       fStr(12, "turn-1"),
@@ -269,7 +269,7 @@ test("end-to-end protobuf scan: cache_write, multi-attempt compactions, model_us
     ]);
     convDb.prepare("INSERT INTO steps (idx, step_type, metadata) VALUES (2, 23, ?)").run(cpFallbackMeta);
 
-    // gen_metadata 0: Claude Opus 5.5 call with cacheWrite, TTFT, streaming duration, packed step_indices [0]
+    // gen_metadata 0: Claude Opus 5.5 call with cacheWrite, TTFT, streaming duration, packed step indices [0]
     const gm0 = Buffer.concat([
       fPacked(2, [0]),
       fStr(4, "turn-1"),
@@ -450,7 +450,7 @@ test("expanded catalog prices GPT-6 (>272k), Claude Fable, Vertex MaaS, and Grok
   approx(grok.costUsd, (250_000 * 4.0 + 10_000 * 12.0) / 1e6);
 });
 
-test("Problem 2: cyber/sonnet-4-6 split rates and extended suffix normalization", () => {
+test("split rates for cyber and sonnet-4-6 plus extended suffix normalization", () => {
   assert.equal(normalizeModelId("gpt-6-luna-none"), "gpt-6-luna");
   assert.equal(normalizeModelId("gemini-3.5-flash-extra-low"), "gemini-3.5-flash");
   assert.equal(normalizeModelId("gemini-4-argon-minimal"), "gemini-4-argon");
